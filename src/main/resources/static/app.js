@@ -201,13 +201,86 @@ async function changeChatgpt(action){
 }
 $("connectChatgpt").onclick=()=>changeChatgpt("connect");
 $("disconnectChatgpt").onclick=()=>changeChatgpt("disconnect");
+function aiExerciseLine(ex){
+    const sets=ex.plannedSets||ex.sets||[], groups=[];
+    for(const set of sets){
+        const weight=set.weightKg===0?"自重":set.weightKg<0?"辅助 "+Math.abs(set.weightKg)+" kg":set.weightKg+" kg";
+        const reps=set.minReps===set.maxReps?String(set.minReps):set.minReps+"–"+set.maxReps;
+        const desc=(set.setType==="WARM_UP"?"热身 · ":"")+weight+" × "+reps+" 次";
+        if(groups.at(-1)?.desc===desc)groups.at(-1).count++;
+        else groups.push({desc,count:1});
+    }
+    return ex.exerciseName+" · "+groups.map(g=>g.desc+" × "+g.count+" 组").join("；");
+}
+function renderAiReport(result,mode){
+    const host=$("aiAdvice");host.replaceChildren();
+    const report=result.report;
+    if(!report){
+        const fallback=el("div",null,"ai-panel");
+        fallback.append(el("h3","本次 AI 建议"),el("p",result.advice||"暂无建议","output"));
+        host.append(fallback);return;
+    }
+    const summary=el("div",null,"ai-summary");
+    summary.append(el("div","核心结论","ai-caption"),el("h3",report.summary||"本次 AI 建议"));
+    host.append(summary);
+    if(report.warning)host.append(el("div",report.warning,"ai-warning"));
+    const volume=Array.isArray(report.volume)?report.volume:[];
+    if(volume.length){
+        const panel=el("div",null,"ai-panel");
+        const comparison=report.comparisonDate;
+        panel.append(el("h3",comparison?"各肌群工作组对比":"本周期工作组"),
+            el("p",comparison?`对比 ${comparison} 保存的计划与本次草案；不代表实际完成量。`:"根据本次草案统计；没有可比较的原计划。","ai-caption"),
+            el("p","仅统计标记为工作组的组数，按动作主要训练部位归类。","ai-caption"));
+        const max=Math.max(1,...volume.flatMap(v=>[v.previousSets??0,v.proposedSets]));
+        for(const v of volume){
+            const row=el("div",null,"ai-volume-row");
+            row.append(el("strong",muscleGroups[v.muscleGroup]||"未分类"));
+            const bars=el("div",null,"ai-volume-bars");
+            function bar(label,value,before){
+                const line=el("div",null,"ai-volume-bar"),track=el("div",null,"ai-track"),fill=el("div",null,"ai-fill"+(before?" before":""));
+                fill.style.width=Math.max(0,Math.min(100,value/max*100))+"%";
+                track.append(fill);line.append(el("span",label),track,el("span",String(value)));bars.append(line);
+            }
+            if(v.previousSets!=null)bar("原计划",v.previousSets,true);
+            bar("建议",v.proposedSets,false);
+            row.append(bars);
+            const change=v.previousSets==null?null:v.proposedSets-v.previousSets;
+            row.append(el("span",change==null?v.proposedSets+"组":(change>0?"+":"")+change+"组","ai-delta"));
+            panel.append(row);
+        }
+        host.append(panel);
+    }
+    for(const section of report.sections||[]){
+        const box=el("details");
+        // Actionable changes and recovery warnings are visible by default; reasoning is expandable.
+        box.open=["actions","changes","schedule","recovery"].includes(section.key);
+        box.append(el("summary",section.title));
+        const list=el("ul");
+        for(const item of section.items||[])list.append(el("li",item,"output"));
+        box.append(list);host.append(box);
+    }
+    if(result.draft&&Array.isArray(result.draft.days)){
+        const panel=el("details");panel.open=mode==="GENERATE";
+        panel.append(el("summary","七日计划草案 · 展开动作明细"),
+            el("p",result.draft.startDate+" 起 · 未保存，可在确认后编辑","ai-caption"));
+        result.draft.days.forEach((day,i)=>{
+            const entry=el("div",null,"ai-day");
+            const dayType={TRAINING:"训练",REST:"休息",ACTIVE_RECOVERY:"主动恢复"}[day.dayType]||day.dayType;
+            entry.append(el("strong",`第 ${i+1} 天 · ${day.workoutName||dayType}`));
+            if(day.exercises?.length){const list=el("ul");for(const ex of day.exercises)list.append(el("li",aiExerciseLine(ex)));entry.append(list);}
+            panel.append(entry);
+        });
+        host.append(panel);
+    }
+}
 let draft=null;
 bind("aiForm",async()=>{
     aiBusy=true;renderAiStatus();
     draft=null;$("applyDraft").classList.add("hidden");$("aiAdvice").classList.remove("hidden");$("aiAdvice").textContent="AI 正在处理，请稍候…";
     try {
-        const result=await write(base()+"/ai/advice",{mode:$("aiMode").value,notes:$("aiNotes").value,startDate:$("aiDate").value,provider:$("aiProvider").value});
-        $("aiAdvice").textContent=result.advice;draft=result.draft;
+        const mode=$("aiMode").value;
+        const result=await write(base()+"/ai/advice",{mode,notes:$("aiNotes").value,startDate:$("aiDate").value,provider:$("aiProvider").value});
+        renderAiReport(result,mode);draft=result.draft;
         if(draft)$("applyDraft").classList.remove("hidden");
     }catch(e){$("aiAdvice").textContent="AI 请求失败："+e.message;throw e;}
 });
