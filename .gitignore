@@ -31,3 +31,6 @@ build/
 
 ### VS Code ###
 .vscode/
+
+# Official local SDK is installed separately; never commit local credentials.
+integrations/chatgpt-local/devkit/

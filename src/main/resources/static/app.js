@@ -34,7 +34,7 @@ function bind(id, handler) {
         if(b)b.disabled=true;message("处理中…");
         try {await handler();message("操作成功");}
         catch(err){message(err.message,true);}
-        finally{if(b)b.disabled=false;}
+        finally{if(id==="aiForm"){aiBusy=false;renderAiStatus();}else if(b)b.disabled=false;}
     };
 }
 function showPage(page) {
@@ -170,11 +170,43 @@ async function loadEntries(kind,reset=false){
 }
 $("morePlans").onclick=()=>loadEntries("plans").catch(e=>message(e.message,true));
 $("moreWorkouts").onclick=()=>loadEntries("workouts").catch(e=>message(e.message,true));
+let aiConfig={configured:false,chatgpt:{available:false,connected:false,sharing:false}};
+let aiBusy=false;
+function renderAiStatus(){
+    const c=aiConfig.chatgpt||{};
+    const useChatgpt=$("aiProvider").value==="CHATGPT";
+    $("aiStatus").textContent=useChatgpt?"当前使用 ChatGPT 订阅额度（需授权）":"当前使用独立 API Key";
+    $("chatgptStatus").textContent=!c.available?"本地账号连接尚未安装或启用":c.sharing?"ChatGPT 已连接并授权使用额度":c.connected?"账号已连接，尚未授权额度":"尚未连接 ChatGPT";
+    $("connectChatgpt").disabled=aiBusy||!c.available||c.sharing;
+    $("disconnectChatgpt").disabled=aiBusy||!c.available||!c.connected;
+    $("aiProvider").disabled=aiBusy;
+    $("aiSubmit").disabled=aiBusy||!(useChatgpt?c.sharing:aiConfig.configured);
+}
+async function refreshAiStatus(){
+    aiConfig=await requestJSON(base()+"/ai/status");
+    renderAiStatus();
+}
+$("aiProvider").onchange=renderAiStatus;
+async function changeChatgpt(action){
+    aiBusy=true;renderAiStatus();
+    $("chatgptStatus").textContent=action==="connect"?"请在打开的浏览器窗口完成登录与授权…":"正在断开…";
+    try{
+        aiConfig.chatgpt=await write(base()+"/ai/chatgpt/"+action,{});
+        if(action==="connect"&&aiConfig.chatgpt.sharing)$("aiProvider").value="CHATGPT";
+    }catch(e){message(e.message,true);}
+    finally{
+        aiBusy=false;
+        try{await refreshAiStatus();}catch(e){message(e.message,true);renderAiStatus();}
+    }
+}
+$("connectChatgpt").onclick=()=>changeChatgpt("connect");
+$("disconnectChatgpt").onclick=()=>changeChatgpt("disconnect");
 let draft=null;
 bind("aiForm",async()=>{
+    aiBusy=true;renderAiStatus();
     draft=null;$("applyDraft").classList.add("hidden");$("aiAdvice").classList.remove("hidden");$("aiAdvice").textContent="AI 正在处理，请稍候…";
     try {
-        const result=await write(base()+"/ai/advice",{mode:$("aiMode").value,notes:$("aiNotes").value,startDate:$("aiDate").value});
+        const result=await write(base()+"/ai/advice",{mode:$("aiMode").value,notes:$("aiNotes").value,startDate:$("aiDate").value,provider:$("aiProvider").value});
         $("aiAdvice").textContent=result.advice;draft=result.draft;
         if(draft)$("applyDraft").classList.remove("hidden");
     }catch(e){$("aiAdvice").textContent="AI 请求失败："+e.message;throw e;}
@@ -183,7 +215,7 @@ $("applyDraft").onclick=()=>{if(draft){renderPlan(draft);showPage("plan");}};
 let modulesInitialized=false;
 async function initModules(){
     if(modulesInitialized)return;modulesInitialized=true;
-    const tasks=[loadGoals(),loadEntries("plans",true),loadEntries("workouts",true),requestJSON(base()+"/ai/status").then(r=>{$("aiStatus").textContent=r.configured?"AI 已配置，可以请求":"AI 尚未配置，请在服务器设置 OPENAI_API_KEY";$("aiSubmit").disabled=!r.configured;})];
+    const tasks=[loadGoals(),loadEntries("plans",true),loadEntries("workouts",true),refreshAiStatus().then(()=>{if(!aiConfig.chatgpt?.sharing&&aiConfig.configured)$("aiProvider").value="API_KEY";renderAiStatus();})];
     const results=await Promise.allSettled(tasks);
     if(results.some(r=>r.status==="rejected"))message("部分模块加载失败，请刷新页面重试",true);
 }

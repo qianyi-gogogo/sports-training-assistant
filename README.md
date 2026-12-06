@@ -36,3 +36,22 @@ mvnw.cmd test
 ```
 
 原测试中存在数据库集成测试，需要真实的测试数据库设置。不要直接用含真实个人数据的数据库做测试。当前账号邮箱验证、邮件找回密码尚未实现，不建议将此版本直接开放给公网。公网部署还需 HTTPS、限流与安全审查。
+
+## 使用自己的 ChatGPT 账号（Windows 本地个人使用）
+
+这是可选的官方 Sign in with ChatGPT DevKit 接入，独立于 API Key。仅用于个人本地非商业用途；远程托管或商业使用需要另行获得授权。不会读取已有聊天记录或记忆。符合条件的用户需要在官方授权页同意使用订阅额度；不自动切换到 API Key。
+
+1. 安装 Node.js 22.12 或更高版本。
+2. 项目根目录 PowerShell 执行：
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\integrations\chatgpt-local\setup.ps1
+   ```
+   该脚本在单独目录下载固定版本官方 DevKit 并构建本地 SDK，不安装到浏览器。SDK 许可详见其 LICENSE。
+3. 停止旧服务器，确保数据库密码已配置后运行：
+   ```powershell
+   $env:SPRING_PROFILES_ACTIVE = "chatgpt-local"
+   .\mvnw.cmd spring-boot:run
+   ```
+4. 浏览器打开 http://127.0.0.1:8080/ 并登录本软件，进入 AI 助手，选择 ChatGPT 账号，点击登录并在官方浏览器页面授权。授权完成后尝试分析模式。需要退出时点击断开或到 ChatGPT 用量设置管理授权。
+
+该 profile 将服务器限制在 127.0.0.1；不能在手机上通过局域网使用。Windows DPAPI 当前用户加密储存凭证于用户目录 AppData/Local/SportsTrainingAssistant/chatgpt，按本软件用户 ID 分离，不提交 Git。AI 请求仍使用现有训练数据和计划校验逻辑。无可用额度、授权失效或 SDK 未安装时显式报错，不会自动产生 API 费用。

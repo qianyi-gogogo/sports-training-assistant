@@ -24,19 +24,22 @@ public class AiTrainingService {
     private final BodyProfileService profiles;
     private final TrainingGoalService goals;
     private final String key, model, endpoint;
+    private final ChatGptLocalService local;
+    public enum Provider { API_KEY, CHATGPT }
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     public AiTrainingService(ObjectMapper mapper, Validator validator, TrainingEntryService entries,
-            BodyProfileService profiles, TrainingGoalService goals,
+            BodyProfileService profiles, TrainingGoalService goals, ChatGptLocalService local,
             @Value("${app.ai.key:}") String key,
             @Value("${app.ai.model:gpt-4.1-mini}") String model,
             @Value("${app.ai.endpoint:https://api.openai.com/v1/chat/completions}") String endpoint) {
         this.mapper = mapper; this.validator = validator; this.entries = entries;
-        this.profiles = profiles; this.goals = goals; this.key = key; this.model = model; this.endpoint = endpoint;
+        this.profiles = profiles; this.goals = goals; this.local = local; this.key = key; this.model = model; this.endpoint = endpoint;
     }
     public boolean configured() { return !key.isBlank() && !model.isBlank(); }
-    public Result advise(Long userId, Mode mode, String notes, LocalDate startDate) {
-        if (!configured()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI API key is not configured");
+    public Result advise(Long userId, Mode mode, String notes, LocalDate startDate, Provider provider) {
+        if (provider == null) provider = Provider.API_KEY;
+        if (provider == Provider.API_KEY && !configured()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI API key is not configured");
         if (mode == null || startDate == null) throw new IllegalArgumentException("Mode and start date required");
         Map<String,Object> context = new LinkedHashMap<>();
         context.put("mode", mode);
@@ -61,18 +64,28 @@ public class AiTrainingService {
             Never claim a plan has been saved. User must approve any draft.
             """;
         try {
-            String body = mapper.writeValueAsString(Map.of("model", model, "messages", List.of(
-                    Map.of("role", "system", "content", system),
-                    Map.of("role", "user", "content", mapper.writeValueAsString(context))),
-                    "response_format", Map.of("type", "json_object")));
-            HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint)).timeout(Duration.ofSeconds(90))
-                    .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300)
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI provider returned HTTP " + response.statusCode());
-            JsonNode root = mapper.readTree(response.body());
-            JsonNode result = mapper.readTree(root.path("choices").path(0).path("message").path("content").asString());
+            String answer;
+            if (provider == Provider.CHATGPT) {
+                answer = local.infer(userId, model, system, mapper.writeValueAsString(context));
+            } else {
+                String body = mapper.writeValueAsString(Map.of("model", model, "messages", List.of(
+                        Map.of("role", "system", "content", system),
+                        Map.of("role", "user", "content", mapper.writeValueAsString(context))),
+                        "response_format", Map.of("type", "json_object")));
+                HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint)).timeout(Duration.ofSeconds(90))
+                        .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() < 200 || response.statusCode() >= 300)
+                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI provider returned HTTP " + response.statusCode());
+                JsonNode root = mapper.readTree(response.body());
+                answer = root.path("choices").path(0).path("message").path("content").asString();
+            }
+            answer = answer.strip();
+            if (answer.startsWith("```json") && answer.endsWith("```")) {
+                answer = answer.substring(7, answer.length() - 3).strip();
+            }
+            JsonNode result = mapper.readTree(answer);
             String advice = result.path("advice").asString("");
             if (advice.isBlank()) throw new IllegalArgumentException("Empty AI advice");
             WeeklyTrainingPlanRequest draft = null;
