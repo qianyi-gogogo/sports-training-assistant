@@ -59,7 +59,7 @@ public class SecurityConfig {
 
                         // Registration does not require login.
                         .requestMatchers(
-                                "/api/auth/register",
+                                "/api/auth/register", "/register.html", "/login.html", "/api/auth/csrf",
                                 "/error"
                         ).permitAll()
 
@@ -88,13 +88,16 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
 
-                // Use Spring Security's built-in login page.
+                // Serve a lightweight login page with a registration link.
                 .formLogin(form -> form
+                        .loginPage("/login.html")
+                        .loginProcessingUrl("/login")
+                        .failureUrl("/login.html?error")
                         .defaultSuccessUrl("/", true)
                         .permitAll()
                 )
 
-                .logout(logout -> logout.permitAll())
+                .logout(logout -> logout.logoutSuccessUrl("/login.html?logout").permitAll())
 
                 // Registration is a public, non-session API.
                 // Keep CSRF enabled for authenticated changes.

@@ -5,12 +5,17 @@ import java.util.List;
 public class ExercisePlan {
 
     private final String exerciseName;
+    private final MuscleGroup muscleGroup;
     private final List<PlannedSet> plannedSets;
 
 
     public ExercisePlan(
             String exerciseName,
             List<PlannedSet> plannedSets) {
+        this(exerciseName, plannedSets, null);
+    }
+
+    public ExercisePlan(String exerciseName, List<PlannedSet> plannedSets, MuscleGroup muscleGroup) {
 
         if (exerciseName == null || exerciseName.isBlank()) {
             throw new IllegalArgumentException(
@@ -33,9 +38,12 @@ public class ExercisePlan {
         }
 
         this.exerciseName = exerciseName.strip();
+        this.muscleGroup = muscleGroup;
         this.plannedSets = List.copyOf(plannedSets);
     }
 
+
+    public MuscleGroup getMuscleGroup() { return muscleGroup; }
 
     public String getExerciseName() {
         return exerciseName;

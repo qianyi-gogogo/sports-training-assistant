@@ -9,6 +9,11 @@ import java.util.List;
 
 public class ExercisePlanRequest {
 
+    private com.qianyi.sportstrainingassistant.model.MuscleGroup muscleGroup;
+
+    public com.qianyi.sportstrainingassistant.model.MuscleGroup getMuscleGroup() { return muscleGroup; }
+    public void setMuscleGroup(com.qianyi.sportstrainingassistant.model.MuscleGroup muscleGroup) { this.muscleGroup = muscleGroup; }
+
     @NotBlank
     private String exerciseName;
 

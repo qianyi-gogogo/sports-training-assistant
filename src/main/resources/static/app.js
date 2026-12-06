@@ -1,0 +1,189 @@
+"use strict";
+const base = () => "/api/users/" + currentUser.userId;
+const today = () => {
+    const d = new Date();
+    return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-");
+};
+const el = (tag, text, cls) => {
+    const n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
+    return n;
+};
+function field(label, control) { const n=el("label",label); n.append(control); return n; }
+function input(type, value="", min=null, max=null, required=true) {
+    const n=el("input"); n.type=type; n.value=value ?? ""; n.required=required;
+    if(min!=null)n.min=min;if(max!=null)n.max=max;
+    if(type==="number")n.step="any"; return n;
+}
+function select(options,value) {
+    const n=el("select"); for(const [key,label] of Object.entries(options)){ const o=el("option",label);o.value=key;n.append(o); }
+    if(value!=null)n.value=value; return n;
+}
+function btn(label, action) {const b=el("button",label,"secondary");b.type="button";b.onclick=action;return b;}
+function message(text,error=false) { $("actionMessage").textContent=text; $("actionMessage").classList.toggle("error",error); }
+async function write(path, data, method="POST") {
+    const csrf=await requestJSON("/api/auth/csrf");
+    return requestJSON(path,{method,headers:{"Content-Type":"application/json",[csrf.headerName]:csrf.token},body:JSON.stringify(data)});
+}
+function bind(id, handler) {
+    $(id).onsubmit=async e=>{
+        e.preventDefault(); const form=e.currentTarget;
+        if(!form.reportValidity())return;
+        const b=form.querySelector('button:not([type="button"])');
+        if(b)b.disabled=true;message("处理中…");
+        try {await handler();message("操作成功");}
+        catch(err){message(err.message,true);}
+        finally{if(b)b.disabled=false;}
+    };
+}
+function showPage(page) {
+    document.querySelectorAll("[data-view]").forEach(n=>n.classList.toggle("hidden",n.dataset.view!==page));
+    document.querySelectorAll("[data-page]").forEach(n=>n.classList.toggle("secondary",n.dataset.page!==page));
+    message("");
+}
+document.querySelectorAll("[data-page]").forEach(n=>n.onclick=()=>showPage(n.dataset.page));
+$("logout").onclick=async()=>{
+    const csrf=await requestJSON("/api/auth/csrf");
+    const f=el("form"); f.method="POST"; f.action="/logout";
+    const token=input("hidden",csrf.token);token.name="_csrf";f.append(token);document.body.append(f);f.submit();
+};
+const bodyFields={weightKg:["体重 kg",10,300],bodyFatPercentage:["体脂 %",3,60],waistCircumferenceCm:["腰围 cm",30,200],chestCircumferenceCm:["胸围 cm",40,200],leftArmCircumferenceCm:["左臂围 cm",10,80],rightArmCircumferenceCm:["右臂围 cm",10,80],thighCircumferenceCm:["大腿围 cm",20,120]};
+for(const [key,[label,min,max]] of Object.entries(bodyFields)){
+    const n=input("number","",min,max,false);n.name=key;$("bodyEditFields").append(field(label,n));
+}
+bind("bodyEdit",async()=>{
+    const data={};for(const i of $("bodyEditFields").querySelectorAll("input"))if(i.value!=="")data[i.name]=Number(i.value);
+    if(!Object.keys(data).length)throw Error("请至少填写一项");
+    const profile=await write(profileBase(),data,"PATCH");renderBody(profile);await loadHistory();$("bodyEdit").reset();
+});
+for(const [key,label] of Object.entries(exerciseNames)){const o=el("option",label);o.value=key;$("strengthExercise").append(o);}
+function strengthRow(){
+    const row=el("div",null,"set-row"), pull=$("strengthExercise").value==="pullUp";
+    const mode=select({BODYWEIGHT:"自重",WEIGHTED:"负重",ASSISTED:"辅助"}),w=input("number",0,0,500),r=input("number",8,1),rir=input("number","",0,5,false);r.step=1;rir.step=1;
+    if(pull){row.append(field("模式",mode));mode.onchange=()=>{w.disabled=mode.value==="BODYWEIGHT";if(w.disabled)w.value=0;};mode.onchange();}
+    row.append(field("重量 kg",w),field("次数",r),field("RIR",rir),btn("移除",()=>row.remove()));
+    row.read=()=>({...(pull?{mode:mode.value}:{}),weightKg:Number(w.value),reps:Number(r.value),rir:rir.value===""?null:Number(rir.value)});
+    $("strengthRows").append(row);
+}
+$("strengthExercise").onchange=()=>{$("strengthRows").replaceChildren();strengthRow();};
+$("addStrength").onclick=strengthRow;strengthRow();
+bind("strengthEdit",async()=>{
+    const data=Array.from($("strengthRows").children,n=>n.read());if(!data.length)throw Error("至少记录一组");
+    const profile=await write(profileBase()+"/strength",{[$("strengthExercise").value]:data},"PATCH");renderStrength(profile);
+});
+const goalOptions={MUSCLE_GAIN:"增肌",FAT_LOSS:"减脂",STRENGTH:"力量",ENDURANCE:"耐力",SPORT_PERFORMANCE:"专项表现"};
+const goalKeys=Object.keys(goalOptions);
+function ranks(values=goalKeys) {
+    $("goalRanks").replaceChildren();
+    values.forEach((v,i)=>{const s=select(goalOptions,v);$("goalRanks").append(field("优先级 "+(i+1),s));});
+}
+ranks();let existingGoal=false;
+async function loadGoals(){
+    try {const g=await requestJSON(base()+"/goals/current");existingGoal=true;ranks(g.goalPriorities);$("goalDetails").value=g.specificGoalDetails||"";}
+    catch(e){if(e.status!==404)throw e;existingGoal=false;}
+    const history=await requestJSON(base()+"/goals/history");
+    $("goalHistory").replaceChildren(el("h3","目标历史"));
+    for(const g of history)$("goalHistory").append(el("p","版本 "+g.version+" · "+g.goalPriorities.map(k=>goalOptions[k]).join(" / ")));
+}
+bind("goalForm",async()=>{
+    const values=Array.from($("goalRanks").querySelectorAll("select"),s=>s.value);
+    if(new Set(values).size!==5)throw Error("五个优先级必须各不相同");
+    await write(base()+"/goals"+(existingGoal?"/versions":""),{goalPriorities:values,specificGoalDetails:$("goalDetails").value});await loadGoals();
+});
+const muscleGroups={"":"未分类",CHEST:"胸",BACK:"背",SHOULDERS:"肩",QUADRICEPS:"股四头",HAMSTRINGS:"大腿后侧",GLUTES:"臀",CALVES:"小腿",BICEPS:"二头",TRICEPS:"三头",CORE:"核心",OTHER:"其他"};
+function volumeSummary(exercises,planned){
+    const counts={};
+    for(const e of exercises){const g=e.muscleGroup||"";const sets=planned?(e.plannedSets||e.sets):e.completedSets;counts[g]=(counts[g]||0)+sets.filter(s=>s.setType==="WORKING").length;}
+    return Object.entries(counts).map(([g,n])=>muscleGroups[g]+" "+n+" 组").join(" · ")||"暂无工作组";
+}
+function exerciseEditor(host, planned, data={}) {
+    const box=el("div",null,"entry"), name=input("text",data.exerciseName||"");
+    const group=select(muscleGroups,data.muscleGroup||"");box.append(field("动作名称",name),field("主要训练部位（可选）",group));
+    const sets=el("div");box.append(sets);
+    function addSet(value={}) {
+        const row=el("div",null,"set-row");
+        const type=select({WORKING:"工作组",WARM_UP:"热身"},value.setType||"WORKING");
+        const weight=input("number",value.weightKg??0,-500,500);
+        const reps=input("number",planned?(value.minReps??8):(value.reps??8),1);reps.step=1;
+        const end=input("number",planned?(value.maxReps??10):(value.rir??""),planned?1:0,planned?null:5,planned);end.step=1;
+        row.append(field("类型",type),field("kg",weight),field(planned?"最少次数":"次数",reps),field(planned?"最多次数":"RIR",end),btn("移除",()=>row.remove()));
+        row.read=()=>({setType:type.value,weightKg:Number(weight.value),...(planned?{minReps:Number(reps.value),maxReps:Number(end.value)}:{reps:Number(reps.value),rir:end.value===""?null:Number(end.value)})});
+        sets.append(row);
+    }
+    const initial=planned?(data.sets||data.plannedSets):(data.completedSets);
+    (initial?.length?initial:[{}]).forEach(addSet);
+    box.append(btn("+ 组",()=>addSet(sets.lastElementChild?.read()||{})),btn("移除动作",()=>box.remove()));
+    box.read=()=>{const rows=Array.from(sets.children,n=>n.read());if(!rows.length)throw Error("动作至少需要一组");return {exerciseName:name.value,muscleGroup:group.value||null,[planned?"sets":"completedSets"]:rows};};
+    host.append(box);
+}
+$("workoutDate").value=today();$("planDate").value=today();$("aiDate").value=today();
+$("addWorkout").onclick=()=>exerciseEditor($("workoutExercises"),false);
+bind("workoutForm",async()=>{
+    await write(base()+"/workouts",{date:$("workoutDate").value,completedExercises:Array.from($("workoutExercises").children,n=>n.read()),feedbackText:$("feedback").value});
+    $("workoutExercises").replaceChildren();$("feedback").value="";await loadEntries("workouts",true);
+});
+function renderPlan(data={}) {
+    if(data.startDate)$("planDate").value=data.startDate;
+    if(data.weekNumber)$("weekNumber").value=data.weekNumber;
+    $("planDays").replaceChildren();
+    for(let i=0;i<7;i++){
+        const day=data.days?.[i]||{},box=el("details",null,"entry"), summary=el("summary","第 "+(i+1)+" 天");
+        const type=select({REST:"休息",TRAINING:"训练",ACTIVE_RECOVERY:"主动恢复"},day.dayType||"REST");
+        const name=input("text",day.workoutName||"",null,null,false),ex=el("div");
+        const add=btn("+ 动作",()=>exerciseEditor(ex,true));
+        box.append(summary,field("日类型",type),field("训练主题（可选）",name),ex,add);
+        (day.exercises||[]).forEach(d=>exerciseEditor(ex,true,d));
+        function sync(){summary.textContent="第 "+(i+1)+" 天 · "+(name.value||type.selectedOptions[0].textContent);}
+        type.onchange=sync;name.oninput=sync;sync();
+        box.read=()=>({workoutName:name.value,dayType:type.value,exercises:Array.from(ex.children,n=>n.read())});
+        $("planDays").append(box);
+    }
+}
+renderPlan();
+bind("planForm",async()=>{
+    const data={startDate:$("planDate").value,weekNumber:Number($("weekNumber").value),days:Array.from($("planDays").children,n=>n.read())};
+    await write(base()+"/plans",data);await loadEntries("plans",true);
+});
+const pages={plans:0,workouts:0};
+function exerciseLine(e,plan){
+    const sets=plan?(e.plannedSets||e.sets):e.completedSets;
+    return e.exerciseName+" · "+sets.map(s=>s.weightKg+" kg × "+(plan?s.minReps+"–"+s.maxReps:s.reps)+(s.rir!=null?" RIR "+s.rir:"")+(s.setType==="WARM_UP"?" 热身":"")).join("；");
+}
+async function loadEntries(kind,reset=false){
+    const plan=kind==="plans",container=$(plan?"planHistory":"workoutHistory"),more=$(plan?"morePlans":"moreWorkouts");
+    if(reset){pages[kind]=0;container.replaceChildren();}
+    const rows=await requestJSON(base()+"/"+kind+"?page="+pages[kind]);pages[kind]++;
+    if(!rows.length&&reset)container.append(el("p","暂无记录","muted"));
+    more.disabled=rows.length<30;
+    for(const entry of rows){
+        const d=entry.data,box=el("details",null,"entry");
+        box.append(el("summary",entry.date+(plan?" · 周期 "+d.weekNumber:" · "+d.completedExercises.length+" 个动作")));
+        if(plan){
+            box.append(el("p","周期工作组 · "+volumeSummary(d.days.flatMap(day=>day.exercises),true)));
+            d.days.forEach((day,i)=>{box.append(el("p","第 "+(i+1)+" 天 · "+(day.workoutName||day.dayType)));day.exercises.forEach(e=>box.append(el("p",exerciseLine(e,true),"small")));});
+            box.append(btn("载入编辑",()=>{renderPlan(d);showPage("plan");}));
+            box.append(btn("从此周期选一天记录",()=>{const day=select(Object.fromEntries(d.days.map((x,i)=>[i,"第 "+(i+1)+" 天 "+(x.workoutName||x.dayType)])));box.append(day,btn("载入训练",()=>{if($("workoutExercises").children.length){message("请先保存当前训练",true);return;}for(const e of d.days[Number(day.value)].exercises)exerciseEditor($("workoutExercises"),false,{exerciseName:e.exerciseName,muscleGroup:e.muscleGroup,completedSets:(e.plannedSets||e.sets).map(s=>({setType:s.setType,weightKg:s.weightKg,reps:s.minReps}))});showPage("workout");}));}));
+        }else{box.append(el("p","工作组 · "+volumeSummary(d.completedExercises,false)));d.completedExercises.forEach(e=>box.append(el("p",exerciseLine(e,false))));if(d.feedback?.feedbackText)box.append(el("p",d.feedback.feedbackText,"output"));}
+        container.append(box);
+    }
+}
+$("morePlans").onclick=()=>loadEntries("plans").catch(e=>message(e.message,true));
+$("moreWorkouts").onclick=()=>loadEntries("workouts").catch(e=>message(e.message,true));
+let draft=null;
+bind("aiForm",async()=>{
+    draft=null;$("applyDraft").classList.add("hidden");$("aiAdvice").classList.remove("hidden");$("aiAdvice").textContent="AI 正在处理，请稍候…";
+    try {
+        const result=await write(base()+"/ai/advice",{mode:$("aiMode").value,notes:$("aiNotes").value,startDate:$("aiDate").value});
+        $("aiAdvice").textContent=result.advice;draft=result.draft;
+        if(draft)$("applyDraft").classList.remove("hidden");
+    }catch(e){$("aiAdvice").textContent="AI 请求失败："+e.message;throw e;}
+});
+$("applyDraft").onclick=()=>{if(draft){renderPlan(draft);showPage("plan");}};
+let modulesInitialized=false;
+async function initModules(){
+    if(modulesInitialized)return;modulesInitialized=true;
+    const tasks=[loadGoals(),loadEntries("plans",true),loadEntries("workouts",true),requestJSON(base()+"/ai/status").then(r=>{$("aiStatus").textContent=r.configured?"AI 已配置，可以请求":"AI 尚未配置，请在服务器设置 OPENAI_API_KEY";$("aiSubmit").disabled=!r.configured;})];
+    const results=await Promise.allSettled(tasks);
+    if(results.some(r=>r.status==="rejected"))message("部分模块加载失败，请刷新页面重试",true);
+}

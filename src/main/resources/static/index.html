@@ -45,6 +45,18 @@
             .grid, .form-grid { grid-template-columns: 1fr; }
             .wide { grid-column: auto; }
         }
+
+        textarea { width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:8px; font:inherit; resize:vertical; }
+        .toolbar {display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:12px 0}
+        .secondary {background:#e2e8f0;color:#1c2b3b}
+        .secondary:hover:not(:disabled) {background:#cbd5e1}
+        .entry {border:1px solid #e2e8f0; border-radius:10px; padding:12px; margin:10px 0}
+        .set-row {display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:6px;align-items:end;margin:8px 0}
+        .set-row button {padding:9px}
+        .stack {display:grid;gap:10px}
+        .output {white-space:pre-wrap;overflow-wrap:anywhere}
+        nav {position:sticky;top:0;background:#f4f6fa;padding:10px 0;z-index:1}
+        @media(max-width:520px){.set-row{grid-template-columns:repeat(2,minmax(0,1fr))}.card{padding:15px}.container{padding:16px 12px}}
     </style>
 </head>
 <body>
@@ -54,7 +66,7 @@
             <h1>Sports Training Assistant</h1>
             <div class="muted">我的训练主页 · Dashboard</div>
         </div>
-        <div id="accountName" class="account-name" aria-live="polite"></div>
+        <div><div id="accountName" class="account-name" aria-live="polite"></div><button id="logout" class="secondary" type="button">退出登录</button></div>
     </header>
 
     <p id="loadingMessage" class="muted">正在读取账户与身体档案...</p>
@@ -116,7 +128,14 @@
 
     <!-- The existing three-module Dashboard. -->
     <main id="dashboard" class="grid hidden">
-        <section class="card">
+        <nav class="wide toolbar">
+            <button class="secondary" data-page="overview">身体与力量</button>
+            <button class="secondary" data-page="goal">目标</button>
+            <button class="secondary" data-page="workout">训练记录</button>
+            <button class="secondary" data-page="plan">周期计划</button>
+            <button class="secondary" data-page="ai">AI 助手</button>
+        </nav>
+        <section class="card" data-view="overview">
             <h2>身体数据</h2>
             <p class="muted">Body Profile</p>
             <div class="stats">
@@ -125,25 +144,40 @@
                 <div class="stat"><span>体脂率</span><strong id="bodyFat">—</strong></div>
                 <div class="stat"><span>腰围</span><strong id="waist">—</strong></div>
             </div>
+            <details><summary>更新身体数据</summary><form id="bodyEdit" class="stack"><div class="form-grid" id="bodyEditFields"></div><button>保存变化</button></form></details>
             <h3>最近身体记录</h3>
             <div id="bodyHistory" class="muted">暂无数据</div>
         </section>
 
-        <section class="card">
+        <section class="card" data-view="overview">
             <h2>力量数据</h2>
             <p class="muted">Strength Profile</p>
             <div id="strengthRecords" class="muted">暂无记录</div>
+            <details><summary>更新某项力量测试（将替换该动作当前记录）</summary>
+            <form id="strengthEdit" class="stack"><label>动作<select id="strengthExercise"></select></label><div id="strengthRows"></div><button type="button" class="secondary" id="addStrength">+ 测试组</button><button>保存力量数据</button></form></details>
         </section>
 
-        <section class="card wide">
-            <h2>周期训练计划</h2>
-            <p class="muted">Cycle Training Plan</p>
-            <div class="notice">
-                <strong>周期训练量管理</strong>
-                <p>AI 将结合用户目标和恢复情况，建议各肌群的周期训练量。用户自由选择每天的训练内容。</p>
-                <p class="muted small">该模块的训练计划 API 尚未开发，暂时不展示模拟完成量。</p>
-            </div>
+        <section class="card wide hidden" data-view="goal">
+            <h2>训练目标</h2><p class="muted">按重要程度排序，每次保存生成新版本。</p>
+            <form id="goalForm" class="stack"><div id="goalRanks"></div><label>具体目标（可选）<textarea id="goalDetails" rows="3"></textarea></label><button>保存目标</button></form><div id="goalHistory"></div>
         </section>
+        <section class="card wide hidden" data-view="workout">
+            <h2>训练记录</h2><p class="muted">每组独立记录，支持自重（0 kg）、辅助（负重量）、热身组和工作组。</p>
+            <form id="workoutForm" class="stack"><label>训练日期<input id="workoutDate" type="date" required></label><div id="workoutExercises"></div><button type="button" class="secondary" id="addWorkout">+ 动作</button><label>训练反馈（可选）<textarea id="feedback" rows="3" maxlength="4000" placeholder="恢复、疲劳、动作感受等"></textarea></label><button>保存训练记录</button></form>
+            <h3>历史训练</h3><div id="workoutHistory"></div><button class="secondary" id="moreWorkouts">加载更多</button>
+        </section>
+        <section class="card wide hidden" data-view="plan">
+            <h2>周期训练计划</h2><p class="muted">七日周期，可自由安排训练和休息；保存后保留历史版本。</p>
+            <form id="planForm" class="stack"><div class="form-grid"><label>周期起始日期<input id="planDate" type="date" required></label><label>周期编号<input id="weekNumber" type="number" min="1" step="1" required value="1"></label></div><div id="planDays"></div><button>保存计划</button></form>
+            <h3>历史计划</h3><div id="planHistory"></div><button class="secondary" id="morePlans">加载更多</button>
+        </section>
+        <section class="card wide hidden" data-view="ai">
+            <h2>AI 训练助手</h2><p id="aiStatus" class="muted">正在检查配置</p>
+            <p class="muted small">请求时会将当前身体和目标、最近训练与计划发送给配置的 AI 服务。不会发送邮箱、账号密码或 API 密钥。建议仅供参考。</p>
+            <form id="aiForm" class="stack"><label>模式<select id="aiMode"><option value="ANALYZE">分析训练与恢复</option><option value="ADJUST">调整当前计划</option><option value="GENERATE">生成新周期</option></select></label><label>新周期开始日期<input type="date" id="aiDate" required></label><label>额外要求（可选）<textarea id="aiNotes" maxlength="4000" rows="4"></textarea></label><button id="aiSubmit">获取 AI 建议</button></form>
+            <div id="aiAdvice" class="output notice hidden" role="status"></div><button id="applyDraft" class="hidden">载入草案并编辑（不自动保存）</button>
+        </section>
+        <p id="actionMessage" class="wide message" role="status"></p>
     </main>
 </div>
 
@@ -171,8 +205,8 @@
         const type = response.headers.get("content-type") || "";
 
         // The default Spring Security login page is HTML, not an API response.
-        if (response.redirected && new URL(response.url).pathname === "/login") {
-            window.location.assign("/login");
+        if (response.redirected && ["/login", "/login.html"].includes(new URL(response.url).pathname)) {
+            window.location.assign("/login.html");
             throw new Error("登录状态已失效，请重新登录");
         }
 
@@ -256,6 +290,7 @@
         $("setupSection").classList.add("hidden");
         $("dashboard").classList.remove("hidden");
         await loadHistory();
+        await initModules();
     }
 
     async function initialize() {
@@ -334,7 +369,9 @@
         }
     });
 
-    initialize();
+    // Additional interactive modules are implemented in app.js.
+    document.addEventListener("DOMContentLoaded", initialize);
 </script>
+<script src="/app.js"></script>
 </body>
 </html>
