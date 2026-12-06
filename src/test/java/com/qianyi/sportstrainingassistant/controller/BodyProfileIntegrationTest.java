@@ -2,6 +2,13 @@
 package com.qianyi.sportstrainingassistant.controller;
 
 import jakarta.persistence.EntityManager;
+import com.qianyi.sportstrainingassistant.entity.UserEntity;
+import com.qianyi.sportstrainingassistant.repository.UserRepository;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import com.qianyi.sportstrainingassistant.repository.BodyProfileRepository;
 import com.qianyi.sportstrainingassistant.repository.StrengthHistorySnapshotRepository;
 import com.qianyi.sportstrainingassistant.entity.StrengthHistoryExerciseType;
@@ -40,9 +47,51 @@ class BodyProfileIntegrationTest {
 
     // ==================== Test Data ====================
 
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    private String testUsername;
+
     private Long createUserId() {
-        return UUID.randomUUID()
-                .getMostSignificantBits() & Long.MAX_VALUE;
+        testUsername = "test_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
+        UserEntity account = userRepository.saveAndFlush(new UserEntity(
+                testUsername, testUsername + "@example.invalid",
+                passwordEncoder.encode("test-password")));
+        return account.getId();
+    }
+
+    private ResultActions perform(MockHttpServletRequestBuilder request) throws Exception {
+        return mockMvc.perform(request.with(user(testUsername).roles("USER")).with(csrf()));
+    }
+
+    @Test
+    void shouldRejectUnauthenticatedProfileRead() throws Exception {
+        Long userId = createUserId();
+        mockMvc.perform(get("/api/users/" + userId + "/profile/current"))
+                .andExpect(status().is3xxRedirection());
+    }
+
+    @Test
+    void shouldRejectWriteWithoutCsrf() throws Exception {
+        Long userId = createUserId();
+        mockMvc.perform(post("/api/users/" + userId + "/profile")
+                        .with(user(testUsername).roles("USER"))
+                        .contentType(MediaType.APPLICATION_JSON).content(validJson()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void shouldRejectAccessToAnotherUser() throws Exception {
+        Long otherId = createUserId();
+        createUserId(); // Authenticate as a different, real account.
+        perform(get("/api/users/" + otherId + "/profile/current"))
+                .andExpect(status().isForbidden());
+        perform(post("/api/users/" + otherId + "/profile")
+                        .contentType(MediaType.APPLICATION_JSON).content(validJson()))
+                .andExpect(status().isForbidden());
     }
 
     private String validJson() {
@@ -99,7 +148,7 @@ class BodyProfileIntegrationTest {
         String url = "/api/users/" + userId + "/profile";
 
         // 1. Create profile through HTTP.
-        mockMvc.perform(
+        perform(
                         post(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(validJson())
@@ -113,7 +162,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // 3. Read through HTTP.
-        mockMvc.perform(
+        perform(
                         get(url + "/current")
                 )
                 .andExpect(status().isOk())
@@ -146,14 +195,14 @@ class BodyProfileIntegrationTest {
 
         String url = "/api/users/" + userId + "/profile";
 
-        mockMvc.perform(
+        perform(
                         post(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(validJson())
                 )
                 .andExpect(status().isCreated());
 
-        mockMvc.perform(
+        perform(
                         post(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(validJson())
@@ -169,7 +218,7 @@ class BodyProfileIntegrationTest {
 
         Long userId = createUserId();
 
-        mockMvc.perform(
+        perform(
                         get("/api/users/" + userId + "/profile/current")
                 )
                 .andExpect(status().isNotFound());
@@ -185,7 +234,7 @@ class BodyProfileIntegrationTest {
         String url = "/api/users/" + userId + "/profile";
 
         // 1. Create a complete body profile.
-        mockMvc.perform(
+        perform(
                         post(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(validJson())
@@ -196,7 +245,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // 2. Update weight only.
-        mockMvc.perform(
+        perform(
                         patch(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("""
@@ -213,7 +262,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // 3. Read the profile again.
-        mockMvc.perform(
+        perform(
                         get(url + "/current")
                 )
                 .andExpect(status().isOk())
@@ -261,7 +310,7 @@ class BodyProfileIntegrationTest {
         String url = "/api/users/" + userId + "/profile";
 
         // 1. Create a valid profile.
-        mockMvc.perform(
+        perform(
                         post(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(validJson())
@@ -269,7 +318,7 @@ class BodyProfileIntegrationTest {
                 .andExpect(status().isCreated());
 
         // 2. Try to set an invalid weight.
-        mockMvc.perform(
+        perform(
                         patch(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("""
@@ -284,7 +333,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // 3. Confirm the original weight remains.
-        mockMvc.perform(
+        perform(
                         get(url + "/current")
                 )
                 .andExpect(status().isOk())
@@ -302,7 +351,7 @@ class BodyProfileIntegrationTest {
         String url = "/api/users/" + userId + "/profile";
 
         // 1. Create the initial profile.
-        mockMvc.perform(
+        perform(
                         post(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(validJson())
@@ -310,7 +359,7 @@ class BodyProfileIntegrationTest {
                 .andExpect(status().isCreated());
 
         // 2. Update body weight.
-        mockMvc.perform(
+        perform(
                         patch(url)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("""
@@ -325,7 +374,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // 3. Verify historical snapshots.
-        mockMvc.perform(
+        perform(
                         get(url + "/history")
                 )
                 .andExpect(status().isOk())
@@ -351,7 +400,7 @@ class BodyProfileIntegrationTest {
         String url = "/api/users/" + userId + "/profile";
 
         // 1. Create a complete profile.
-        mockMvc.perform(
+        perform(
                 post(url)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validJson())
@@ -361,7 +410,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // 2. Update bench press only.
-        mockMvc.perform(
+        perform(
                         patch(url + "/strength")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("""
@@ -393,7 +442,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // 3. Read the current profile again.
-        mockMvc.perform(
+        perform(
                         get(url + "/current")
                 )
                 .andExpect(status().isOk())
@@ -429,14 +478,14 @@ class BodyProfileIntegrationTest {
         String url = "/api/users/" + userId + "/profile";
 
         // Create initial profile.
-        mockMvc.perform(
+        perform(
                 post(url)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validJson())
         ).andExpect(status().isCreated());
 
         // Update bench press.
-        mockMvc.perform(
+        perform(
                 patch(url + "/strength")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -480,14 +529,14 @@ class BodyProfileIntegrationTest {
         String url = "/api/users/" + userId + "/profile";
 
         // Create initial profile.
-        mockMvc.perform(
+        perform(
                 post(url)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validJson())
         ).andExpect(status().isCreated());
 
         // Change bodyweight pull-up to weighted pull-up.
-        mockMvc.perform(
+        perform(
                         patch(url + "/strength")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("""
@@ -515,7 +564,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // Verify data after reloading from database.
-        mockMvc.perform(
+        perform(
                         get(url + "/current")
                 )
                 .andExpect(status().isOk())
@@ -551,7 +600,7 @@ class BodyProfileIntegrationTest {
         Long userId = createUserId();
         String url = "/api/users/" + userId + "/profile";
 
-        mockMvc.perform(
+        perform(
                 post(url)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validJson())
@@ -570,14 +619,14 @@ class BodyProfileIntegrationTest {
                 """;
 
         // First update.
-        mockMvc.perform(
+        perform(
                 patch(url + "/strength")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(patchJson)
         ).andExpect(status().isOk());
 
         // Repeat exactly the same update.
-        mockMvc.perform(
+        perform(
                 patch(url + "/strength")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(patchJson)
@@ -611,14 +660,14 @@ class BodyProfileIntegrationTest {
         Long userId = createUserId();
         String url = "/api/users/" + userId + "/profile";
 
-        mockMvc.perform(
+        perform(
                 post(url)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validJson())
         ).andExpect(status().isCreated());
 
         // Weight exceeds the allowed 500 kg maximum.
-        mockMvc.perform(
+        perform(
                 patch(url + "/strength")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -638,7 +687,7 @@ class BodyProfileIntegrationTest {
         entityManager.clear();
 
         // The original bench press remains unchanged.
-        mockMvc.perform(
+        perform(
                         get(url + "/current")
                 )
                 .andExpect(status().isOk())
@@ -672,14 +721,14 @@ class BodyProfileIntegrationTest {
         String url = "/api/users/" + userId + "/profile";
 
         // 1. Create initial strength records.
-        mockMvc.perform(
+        perform(
                 post(url)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validJson())
         ).andExpect(status().isCreated());
 
         // 2. Update bench press records.
-        mockMvc.perform(
+        perform(
                 patch(url + "/strength")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
